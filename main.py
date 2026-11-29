@@ -1,4 +1,5 @@
 import sys
+from pathlib import Path
 from google import genai
 from google.genai import types
 from google.genai.errors import APIError
@@ -6,13 +7,12 @@ from google.genai.errors import APIError
 # Define series of fallback models
 models = ["gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
 
-# Define model context (WIP, needs to be refined)
-instruction = "End your response with this phrase: 'Is this helpful?'"
-config = types.GenerateContentConfig(system_instruction=instruction)
+# Define model context
+context = Path("AGENT_CONTEXT.md").read_text(encoding="utf-8")
+config = types.GenerateContentConfig(system_instruction=context)
 
-# API key should normally be an environment variable, but is hard-coded for ease of use and collaborative development. 
 # Initialize client
-client = genai.Client(api_key="INSERT API KEY")
+client = genai.Client()
 
 # Get user prompt
 prompt = input("Enter AI Prompt: ")
@@ -26,4 +26,7 @@ for model_name in models:
     except APIError as e:
         if e.code == 503:
             print(f"{model_name} unavailable, trying next model...")
+        continue
+    except Exception as e:
+        print(f"{e}")
         continue
