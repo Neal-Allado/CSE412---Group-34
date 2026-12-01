@@ -33,7 +33,7 @@ load_dotenv()
 STATEMENT_TIMEOUT = "15s"
 MAX_ROWS_HARD_CAP = 200
 
-# ---- Edit these to match what your team actually loaded -----------------------
+# Might not need depending on context given
 # Returned by get_database_schema() so the model can state the scope of its answers.
 SCOPE_NOTES = [
     "Companies: S&P 500 constituents only (current list, not historical membership).",
@@ -54,9 +54,6 @@ DATE_COLUMNS = {
 }
 
 
-# ---------------------------------------------------------------------------
-# helpers
-# ---------------------------------------------------------------------------
 def _db():
     return psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row)
 
@@ -66,9 +63,7 @@ def _clean(x):
     return json.loads(json.dumps(x, default=lambda v: float(v) if isinstance(v, Decimal) else str(v)))
 
 
-# ---------------------------------------------------------------------------
-# get_database_schema
-# ---------------------------------------------------------------------------
+
 def get_database_schema() -> dict:
     """Describe the database: every table with its columns, types, descriptions, primary key,
     foreign keys, exact row count and date coverage, plus notes on what data is in scope.
@@ -110,10 +105,8 @@ def get_database_schema() -> dict:
             else:
                 tables[name]["foreign_keys"].append(r["definition"])
         for name in tables:
-            # Exact count. If one table is too slow (statement timeout), report null
-            # for it instead of failing the whole tool.
             try:
-                with conn.transaction():  # savepoint: a failure here doesn't abort later queries
+                with conn.transaction():
                     tables[name]["row_count"] = conn.execute(
                         sql.SQL("SELECT count(*) AS n FROM {}").format(sql.Identifier(name))
                     ).fetchone()["n"]
@@ -133,9 +126,6 @@ def get_database_schema() -> dict:
                    "note": "row_count is exact at the time of the call (null means the count timed out)."})
 
 
-# ---------------------------------------------------------------------------
-# search_metadata
-# ---------------------------------------------------------------------------
 def search_metadata(keywords: str, entity_type: str = "") -> dict:
     """Full-text search over names to map vague terms to exact identifiers before writing SQL.
     Searches XBRL tag labels (entity_type 'tag'), macro series titles ('series') and company
@@ -148,8 +138,6 @@ def search_metadata(keywords: str, entity_type: str = "") -> dict:
     if not keywords or not keywords.strip():
         return {"ok": False, "error": "keywords is empty"}
 
-    # Every part carries its own aliases: the first part of a UNION names the columns,
-    # and any part can be first depending on entity_type.
     parts, params = [], {"kw": keywords.strip()}
     if et in ("", "tag"):
         parts.append("""
@@ -186,9 +174,6 @@ def search_metadata(keywords: str, entity_type: str = "") -> dict:
     return _clean({"ok": True, "matches": rows})
 
 
-# ---------------------------------------------------------------------------
-# execute_sql
-# ---------------------------------------------------------------------------
 _FORBIDDEN = re.compile(
     r"\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|copy|call|do|"
     r"vacuum|analyze|refresh|reindex|cluster|listen|notify|lock|set|reset|execute|prepare)\b",
