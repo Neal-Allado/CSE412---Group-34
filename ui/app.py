@@ -8,8 +8,7 @@ import io
 import pandas as pd
 import streamlit as st
 
-from backend import MODE_LABELS, AgentResponse, Step, detect_mode, load_schema, run_agent
-from demo_data import EXAMPLE_QUESTIONS
+from backend import EXAMPLE_QUESTIONS, AgentResponse, Step, load_schema, missing_settings, run_agent
 
 st.set_page_config(page_title="FinScope - Group 34", layout="wide")
 
@@ -71,7 +70,13 @@ GROUPS = {
     "Agent metadata": ["data_source", "ingestion_run", "verification_rule", "discrepancy_log"],
 }
 
-mode = detect_mode()
+# the app only works against the real database, so stop here if it isn't configured
+missing = missing_settings()
+if missing:
+    st.error("**Not connected.** Add " + " and ".join(f"`{m}`" for m in missing)
+             + " to your `.env` file (or set them in the terminal), then restart the app.")
+    st.stop()
+
 if "messages" not in st.session_state:
     st.session_state.messages = []
 if "pending" not in st.session_state:
@@ -79,8 +84,8 @@ if "pending" not in st.session_state:
 
 
 @st.cache_data(show_spinner=False)
-def cached_schema(m):
-    return load_schema(m)
+def cached_schema():
+    return load_schema()
 
 
 def step_html(s: Step) -> str:
@@ -222,9 +227,7 @@ def render_response(resp: AgentResponse, key: str):
 # sidebar
 with st.sidebar:
     st.markdown("## FinScope")
-    label, desc = MODE_LABELS[mode]
-    color = "green" if mode != "demo" else "orange"
-    st.markdown(f":{color}[**{label}**]  \n<small>{desc}</small>", unsafe_allow_html=True)
+    st.markdown(":green[**Live**]  \n<small>Agent connected to Postgres</small>", unsafe_allow_html=True)
 
     st.markdown("#### Try asking")
     for i, q in enumerate(EXAMPLE_QUESTIONS):
@@ -232,7 +235,11 @@ with st.sidebar:
             st.session_state.pending = q
 
     st.markdown("#### Database schema")
-    schema = cached_schema(mode)
+    try:
+        schema = cached_schema()
+    except Exception as e:
+        st.error(f"Couldn't load the schema from the database: {e}")
+        schema = {}
     shown = set()
     for group, tables in GROUPS.items():
         present = [t for t in tables if t in schema]
@@ -257,10 +264,6 @@ with st.sidebar:
     st.caption("CSE 412 Group 34 | Read-only access")
 
 # main page
-if mode == "demo":
-    st.info("**Demo mode:** showing sample data. Set `DATABASE_URL` and `GEMINI_API_KEY` to connect "
-            "to the real database.")
-
 if not st.session_state.messages:
     st.markdown('<div class="hero"><h1>Ask the market a question</h1>'
                 '<p>Plain-English questions about companies, stocks, the economy, and consumer complaints. '
@@ -308,7 +311,7 @@ if question:
                         "content": m["content"] if m["role"] == "user"
                         else (m["response"].answer or m["response"].error_message or "")}
                        for m in st.session_state.messages[:-1]]
-            resp = run_agent(question, history, on_step, mode=mode)
+            resp = run_agent(question, history, on_step)
             status.update(label="Couldn't answer" if resp.error_code else "Done",
                           state="error" if resp.error_code else "complete", expanded=False)
     st.session_state.messages.append({"role": "assistant", "response": resp})
