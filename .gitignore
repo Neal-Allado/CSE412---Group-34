@@ -221,3 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Raw database dump (commit the .sql.gz instead; >100MB GitHub limit)
+database_412_dump.sql
