@@ -45,7 +45,8 @@ DATE_COLUMNS = {
 
 
 def _db():
-    return psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row)
+    # prepare_threshold=None: Supabase's pooler rejects server-side prepared statements
+    return psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row, prepare_threshold=None)
 
 
 def _clean(x):
@@ -284,7 +285,8 @@ def verify_result(result: str, rule_name: Optional[str] = None) -> dict:
             for r in db.execute(rule["comparison_sql"], filters).fetchall():
                 if r["expected"] is None or r["actual"] is None:
                     continue
-                if abs(r["actual"] - r["expected"]) > tol * max(abs(r["expected"]), 1e-9):
+                expected, actual = float(r["expected"]), float(r["actual"])  # Postgres numeric -> Decimal
+                if abs(actual - expected) > tol * max(abs(expected), 1e-9):
                     mismatches.append({"record_key": r["record_key"],
                                        "expected": r["expected"], "actual": r["actual"]})
 
@@ -306,7 +308,9 @@ def get_provenance(table: str, record_id: str) -> dict:
 
     Args:
         table: Table name, e.g. complaint or financial_fact.
-        record_id: Primary key value; for composite keys join the parts with '|'.
+        record_id: Primary key value; for composite keys join the parts with '|' in key order.
+            A leading subset of the parts is accepted (e.g. only accession_no for financial_fact).
+            If the full key does not match, trailing parts are dropped until a record matches.
     """
     with _db() as db:
         source = db.execute("SELECT * FROM data_source WHERE %s = ANY(tables)", (table,)).fetchone()
@@ -317,16 +321,26 @@ def get_provenance(table: str, record_id: str) -> dict:
             "JOIN information_schema.key_column_usage kcu USING (constraint_name, table_schema) "
             "WHERE tc.table_schema='public' AND tc.table_name=%s AND tc.constraint_type='PRIMARY KEY' "
             "ORDER BY kcu.ordinal_position", (table,))]
-        key = str(record_id).split("|")
-        if len(key) != len(pk):
-            return {"error": f"'{table}' key is {pk}; give {len(pk)} value(s) joined by '|'."}
-        where = " AND ".join(f'"{c}"::text = %s' for c in pk)
-        record = db.execute(f'SELECT * FROM public."{table}" WHERE {where}', key).fetchone()
+        key = [k.strip() for k in str(record_id).split("|")]
+        if len(key) > len(pk):
+            return {"error": f"'{table}' key is {pk}; give at most {len(pk)} value(s) joined by '|'."}
+        # The agent often guesses later key parts (e.g. taxonomy_version), so if the exact key
+        # misses, retry with fewer leading parts and report which columns actually matched.
+        record, matched_on = None, []
+        for n in range(len(key), 0, -1):
+            where = " AND ".join(f'"{c}"::text = %s' for c in pk[:n])
+            record = db.execute(f'SELECT * FROM public."{table}" WHERE {where} LIMIT 1', key[:n]).fetchone()
+            if record:
+                matched_on = pk[:n]
+                break
         if not record:
-            return {"error": "Record not found."}
+            return {"error": f"Record not found: no row in '{table}' has {pk[0]} = '{key[0]}'. "
+                             f"Key order is {pk}."}
         run = db.execute("SELECT * FROM ingestion_run WHERE source_id=%s ORDER BY started_at DESC LIMIT 1",
                          (source["source_id"],)).fetchone()
     return _clean({"record": record,
+                   "matched_on": matched_on,
+                   "exact_match": len(matched_on) == len(pk),
                    "source": {k: source[k] for k in ("source_id", "name", "access_method", "base_url")},
                    "ingestion_run": run or "No ingestion_run logged for this source yet."})
 
