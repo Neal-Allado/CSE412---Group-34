@@ -1,15 +1,9 @@
-"""Agent tools: find_dataset, verify_result, get_provenance.
-
-Setup:  pip install "psycopg[binary]"
-        set DATABASE_URL to your Postgres connection string
-        run meta_schema.sql once (adds data_source, ingestion_run, verification_rule, discrepancy_log)
-Use:    config = types.GenerateContentConfig(tools=[find_dataset, verify_result, get_provenance])
-"""
 import json
 import math
 import os
 import uuid
 from decimal import Decimal
+from typing import Optional
 
 import psycopg
 from psycopg.rows import dict_row
@@ -20,20 +14,14 @@ def _db():
 
 
 def _clean(x):
-    """Make DB values (Decimal, date, ...) JSON-friendly."""
     return json.loads(json.dumps(x, default=lambda v: float(v) if isinstance(v, Decimal) else str(v)))
 
 
 def find_dataset(description: str) -> dict:
-    """Find which data source and tables hold the data needed for a question.
+    """Find which data source and tables hold the data described.
 
     Args:
-        description: Plain-English description of the data needed,
-            e.g. "consumer complaints by company" or "quarterly GDP revisions".
-
-    Returns:
-        {"matches": [{"source_id", "name", "access_method", "tables": {table: ["col type", ...]}}]}
-        best match first.
+        description: Plain-English description of the data needed.
     """
     words = {w.strip(".,?!").rstrip("s") for w in description.lower().split()}
     words = {w for w in words if len(w) > 2}
@@ -55,23 +43,15 @@ def find_dataset(description: str) -> dict:
     return _clean({"matches": matches})
 
 
-def verify_result(result: list, rule_name: str = None) -> dict:
-    """Sanity-check a prior execute_sql result, and optionally re-run a stored comparison.
-
-    Checks that the result is not empty, has no all-NULL columns, and has no NaN or
-    absurdly large numbers. With rule_name, also re-runs a stored comparison from the
-    verification_rule table: 'balance_sheet_identity' (Assets vs Liabilities + Equity),
-    'vintage_revision' (first vs latest value of a macro series), or 'ohlc_consistent'
-    (daily price bars). Findings are written to the discrepancy_log table.
+def verify_result(result: str, rule_name: Optional[str] = None) -> dict:
+    """Sanity-check an execute_sql result and optionally re-run a stored comparison rule.
 
     Args:
-        result: Rows returned by execute_sql, as a list of dicts.
-        rule_name: Optional stored rule name.
-
-    Returns:
-        {"passed": bool, "problems": [...], "mismatches": [first 20], "check_id": str}
-        Look up details in SQL: SELECT * FROM discrepancy_log WHERE check_id = '<check_id>'
+        result: Rows from execute_sql as a JSON string (a list of row objects).
+        rule_name: Optional rule: balance_sheet_identity, vintage_revision or ohlc_consistent.
     """
+    if isinstance(result, str):
+        result = json.loads(result)
     rows = result.get("rows", []) if isinstance(result, dict) else result
     problems = []
     if not rows:
@@ -84,7 +64,7 @@ def verify_result(result: list, rule_name: str = None) -> dict:
         if any(math.isnan(n) or math.isinf(n) for n in nums):
             problems.append(f"Column '{col}' has NaN or infinity.")
         if any(abs(n) > 1e15 for n in nums):
-            problems.append(f"Column '{col}' has implausibly large values (unit error?).")
+            problems.append(f"Column '{col}' has implausibly large values.")
 
     mismatches = []
     check_id = str(uuid.uuid4())
@@ -116,21 +96,13 @@ def verify_result(result: list, rule_name: str = None) -> dict:
 
 
 def get_provenance(table: str, record_id: str) -> dict:
-    """Trace a record back to its source: record -> ingestion_run -> data_source.
-
-    Use this for any number you report so it can be cited.
+    """Trace a record to its source: record -> ingestion_run -> data_source.
 
     Args:
-        table: Table name, e.g. 'complaint', 'financial_fact', 'series_obs'.
-        record_id: Primary key value. For a composite key, join the parts in key order
-            with '|', e.g. 'JPM|2024-03-01' for price_bar.
-
-    Returns:
-        {"record": {...}, "source": {...}, "ingestion_run": {...}}
-        The ingestion run is the latest one logged for the table's source.
+        table: Table name, e.g. complaint or financial_fact.
+        record_id: Primary key value; for composite keys join the parts with '|'.
     """
     with _db() as db:
-        # Only tables registered in data_source are allowed (also keeps the table name safe).
         source = db.execute("SELECT * FROM data_source WHERE %s = ANY(tables)", (table,)).fetchone()
         if not source:
             return {"error": f"Unknown table '{table}'."}
