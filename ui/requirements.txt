@@ -2,3 +2,4 @@ streamlit>=1.40
 pandas
 psycopg[binary]
 google-genai
+python-dotenv
