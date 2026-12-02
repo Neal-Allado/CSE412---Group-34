@@ -1,18 +1,9 @@
-"""Agent tools the Gemini model can call:
+"""
+Agent tools the Gemini model can call:
     get_database_schema, search_metadata, execute_sql   (read-only data access)
     find_dataset, verify_result, get_provenance         (dataset lookup, checks, citations)
-
 Setup:  pip install "psycopg[binary]" python-dotenv
         run meta_schema.sql once (adds data_source, ingestion_run, verification_rule, discrepancy_log)
-Use:    config = types.GenerateContentConfig(tools=ALL_TOOLS)
-
-Environment (.env):
-    DATABASE_URL   Postgres connection string used by every tool
-                   (verify_result writes to discrepancy_log, so it needs INSERT rights;
-                   execute_sql stays read-only via its keyword check and a READ ONLY transaction)
-
-The Gemini SDK builds each tool's JSON schema from the function's type hints and
-docstring, so keep both accurate.
 """
 import json
 import math
@@ -33,7 +24,6 @@ load_dotenv()
 STATEMENT_TIMEOUT = "15s"
 MAX_ROWS_HARD_CAP = 200
 
-# Might not need depending on context given
 # Returned by get_database_schema() so the model can state the scope of its answers.
 SCOPE_NOTES = [
     "Companies: S&P 500 constituents only (current list, not historical membership).",
@@ -66,7 +56,7 @@ def _clean(x):
 
 def get_database_schema() -> dict:
     """Describe the database: every table with its columns, types, descriptions, primary key,
-    foreign keys, exact row count and date coverage, plus notes on what data is in scope.
+    foreign keys, exact row count, date coverage, and notes on what data is in scope.
     Call this FIRST, before writing any SQL. Returns structure only, no data rows."""
     with _db() as conn:
         conn.execute(f"SET statement_timeout = '{STATEMENT_TIMEOUT}'")
