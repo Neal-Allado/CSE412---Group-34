@@ -20,37 +20,28 @@ streamlit run app.py
 
 The browser opens at http://localhost:8501.
 
-With no environment variables set, it runs in **demo mode** with sample (made-up) data, so the UI
-works before the backend is finished.
+The app always answers from the real database, using the agent in `agent.py` and the tools in
+`tools.py`. It needs two settings; if either is missing, the app shows which one and stops.
 
-## Connect to the real database
+## Connect to the database
 
-Set these, then restart:
+Put these in a `.env` file (in the repo folder or any folder above it), then restart:
 
-```bash
-export DATABASE_URL="postgresql://USER:PASSWORD@HOST:5432/postgres"   # Supabase connection string
-export GEMINI_API_KEY="..."                                            # Google AI Studio key
+```
+DATABASE_URL=postgresql://USER:PASSWORD@HOST:5432/postgres   # Supabase connection string
+GEMINI_API_KEY=...                                           # Google AI Studio key
+GEMINI_MODEL=...                                             # optional, tried first
 ```
 
-(On Windows PowerShell: `$env:DATABASE_URL="..."`.)
+You can also set them in the terminal instead (PowerShell: `$env:DATABASE_URL="..."`).
 
-The mode is picked automatically and shown in the sidebar:
+## How it connects to the agent
 
-| Mode | When | What it does |
-|---|---|---|
-| Demo | No `DATABASE_URL` | Sample responses |
-| Live (basic) | `DATABASE_URL` + `GEMINI_API_KEY` | Uses `AGENT_CONTEXT.md` to get SQL from Gemini (like `main.py`), runs it read-only, calls `verify_result` from `tools.py` if present |
-| Live | `agent.py` exists in repo root + `DATABASE_URL` | Full tool-calling agent |
-
-Force one with `APP_MODE=demo|basic|agent`.
-
-## For the backend team: how to plug in the agent
-
-Create `agent.py` in the repo root with:
+`backend.py` sends every question to `run_agent` in `agent.py` (repo root), which returns:
 
 ```python
 def run_agent(question: str, history: list[dict], on_step) -> dict:
-    # call on_step(tool_name, args_dict, short_summary) each time a tool runs
+    # calls on_step(tool_name, args_dict, short_summary) each time a tool runs
     return {
         "answer": "...",            # plain-language answer
         "sql": "SELECT ...;",       # last query run
@@ -62,12 +53,10 @@ def run_agent(question: str, history: list[dict], on_step) -> dict:
     }
 ```
 
-All keys are optional. Returning the raw `main.py` text (SQL or `ERROR: CODE: message`) also works.
-Full details are at the top of `ui/backend.py`.
+All keys are optional. The sidebar schema comes from `get_database_schema()` in `tools.py`.
 
 ## Files
 
 - `app.py` - the Streamlit interface
-- `backend.py` - connects the UI to the agent; picks the mode; read-only SQL runner for basic mode
-- `demo_data.py` - sample responses for demo mode (not real data)
+- `backend.py` - sends questions to `agent.py`, loads the schema, holds the example questions
 - `.streamlit/config.toml` - theme
